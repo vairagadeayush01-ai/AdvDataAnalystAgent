@@ -1,0 +1,81 @@
+# Reference SQL is hand-written. This smoke set is not an overall accuracy measurement.
+cases:
+  - id: total_orders
+    question: How many distinct orders are recorded in the dataset?
+    reference_sql: SELECT COUNT(DISTINCT order_id) AS expected FROM analytics.olist_orders
+    tolerance: 0
+  - id: delivered_orders
+    question: How many orders have delivered status?
+    reference_sql: >-
+      SELECT COUNT(DISTINCT order_id) AS expected
+      FROM analytics.olist_orders
+      WHERE order_status = 'delivered'
+    tolerance: 0
+  - id: average_review_score
+    question: What is the average score across all order review records?
+    reference_sql: SELECT AVG(review_score) AS expected FROM analytics.olist_order_reviews
+    tolerance: 0.000001
+  - id: orders_by_status
+    question: How many orders are there for each order status?
+    reference_sql: >-
+      SELECT order_status, COUNT(DISTINCT order_id) AS order_count
+      FROM analytics.olist_orders
+      GROUP BY order_status
+    tolerance: 0
+  - id: monthly_orders_2018
+    question: How many orders were placed in each month of 2018?
+    reference_sql: >-
+      SELECT DATE_TRUNC('month', order_purchase_timestamp) AS month,
+             COUNT(DISTINCT order_id) AS order_count
+      FROM analytics.olist_orders
+      WHERE order_purchase_timestamp >= TIMESTAMP '2018-01-01'
+        AND order_purchase_timestamp < TIMESTAMP '2019-01-01'
+      GROUP BY DATE_TRUNC('month', order_purchase_timestamp)
+    tolerance: 0
+  - id: payment_records_by_type
+    question: How many payment records are there for each payment type?
+    reference_sql: >-
+      SELECT payment_type, COUNT(*) AS payment_records
+      FROM analytics.olist_order_payments
+      GROUP BY payment_type
+    tolerance: 0
+  - id: top_five_categories_by_item_sales
+    question: What are the top 5 raw product_category_name values by total item price?
+    reference_sql: >-
+      SELECT p.product_category_name, SUM(i.price) AS item_sales
+      FROM analytics.olist_order_items AS i
+      JOIN analytics.olist_products AS p USING (product_id)
+      GROUP BY p.product_category_name
+      ORDER BY SUM(i.price) DESC
+      LIMIT 5
+    tolerance: 0.000001
+  - id: average_delivery_days
+    question: For delivered orders, what is the average number of days from purchase to customer delivery?
+    reference_sql: >-
+      SELECT AVG(EXTRACT(EPOCH FROM
+                 (order_delivered_customer_date - order_purchase_timestamp)) / 86400.0)
+             AS average_days
+      FROM analytics.olist_orders
+      WHERE order_status = 'delivered'
+        AND order_delivered_customer_date IS NOT NULL
+        AND order_purchase_timestamp IS NOT NULL
+    tolerance: 0.000001
+  - id: late_delivered_orders
+    question: How many delivered orders arrived after their estimated delivery date?
+    reference_sql: >-
+      SELECT COUNT(DISTINCT order_id) AS late_orders
+      FROM analytics.olist_orders
+      WHERE order_status = 'delivered'
+        AND order_delivered_customer_date > order_estimated_delivery_date
+    tolerance: 0
+  - id: item_counts_by_seller_state
+    question: How many order items were sold by sellers in each state?
+    reference_sql: >-
+      SELECT s.seller_state, COUNT(*) AS item_count
+      FROM analytics.olist_order_items AS i
+      JOIN analytics.olist_sellers AS s USING (seller_id)
+      GROUP BY s.seller_state
+    tolerance: 0
+  - id: vague_sales_question
+    question: How are sales doing?
+    expected_status: needs_clarification

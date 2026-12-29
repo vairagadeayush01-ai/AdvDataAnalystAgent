@@ -1,0 +1,114 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  source-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: analyst_demo
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: demo_admin_local_only
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./infra/demo/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d analyst_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  olist-loader:
+    build: .
+    command: ["python", "-m", "scripts.load_olist"]
+    environment:
+      DEMO_DATABASE_URL: postgresql://demo_admin:demo_admin_local_only@source-db:5432/analyst_demo
+      OLIST_DATA_DIR: /data/raw
+    volumes:
+      - ./data/olist:/data/raw:ro
+    depends_on:
+      source-db:
+        condition: service_healthy
+
+  app-store-init:
+    build: .
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment:
+      APP_DATABASE_URL: sqlite:////var/lib/data-analyst/analyst_app.db
+    volumes:
+      - app-data:/var/lib/data-analyst
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://agent_ro:demo_read_only@source-db:5432/analyst_demo
+      DATABASE_SSLMODE: prefer
+      APP_DATABASE_URL: sqlite:////var/lib/data-analyst/analyst_app.db
+      ALLOWED_TABLES: analytics.olist_orders,analytics.olist_order_items,analytics.olist_order_payments,analytics.olist_order_reviews,analytics.olist_products,analytics.olist_sellers,analytics.olist_product_category_translation
+      API_KEY: local-demo-key-change-me
+      REDIS_URL: redis://redis:6379/0
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      MAX_RESULT_ROWS: 500
+      MAX_QUERY_SECONDS: 15
+      MAX_EXPLAIN_COST: 300000
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - ./data/olist:/data/raw:ro
+      - app-data:/var/lib/data-analyst
+    depends_on:
+      source-db:
+        condition: service_healthy
+      olist-loader:
+        condition: service_completed_successfully
+      app-store-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  analysis-worker:
+    build: .
+    command: ["/app/.venv/bin/celery", "-A", "app.jobs.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://agent_ro:demo_read_only@source-db:5432/analyst_demo
+      DATABASE_SSLMODE: prefer
+      APP_DATABASE_URL: sqlite:////var/lib/data-analyst/analyst_app.db
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_TABLES: analytics.olist_orders,analytics.olist_order_items,analytics.olist_order_payments,analytics.olist_order_reviews,analytics.olist_products,analytics.olist_sellers,analytics.olist_product_category_translation
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      MAX_RESULT_ROWS: 500
+      MAX_QUERY_SECONDS: 15
+      MAX_EXPLAIN_COST: 300000
+    volumes:
+      - app-data:/var/lib/data-analyst
+    depends_on:
+      source-db:
+        condition: service_healthy
+      olist-loader:
+        condition: service_completed_successfully
+      app-store-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  app-data:
+  redis-data:
+

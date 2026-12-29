@@ -1,0 +1,40 @@
+- name: delivered_order_count
+  label: Delivered orders
+  description: Number of distinct Olist orders marked delivered.
+  grain: One row per order in olist_orders.
+  expression: COUNT(DISTINCT analytics.olist_orders.order_id)
+  filters:
+    - analytics.olist_orders.order_status = 'delivered'
+  time_column: analytics.olist_orders.order_purchase_timestamp
+  unit: orders
+  status: draft
+  caveats:
+    - This is an order count, not a count of unique customers.
+    - Use the purchase timestamp for time grouping unless the question asks about delivery timing.
+
+- name: payment_value
+  label: Payment value
+  description: Sum of recorded Olist payment values, in Brazilian reais (BRL).
+  grain: One row per payment record in olist_order_payments.
+  expression: SUM(analytics.olist_order_payments.payment_value)
+  filters: []
+  time_column: analytics.olist_orders.order_purchase_timestamp
+  unit: BRL
+  status: draft
+  caveats:
+    - An order can have multiple payment records; this metric sums payment records.
+    - Do not join payment records directly to order items or reviews before summing; that can multiply values.
+    - This is not a verified net revenue measure and does not subtract refunds.
+
+- name: average_review_score
+  label: Average review score
+  description: Mean score across available Olist review records.
+  grain: One row per review record in olist_order_reviews.
+  expression: AVG(analytics.olist_order_reviews.review_score)
+  filters: []
+  time_column: analytics.olist_order_reviews.review_creation_date
+  unit: score from 1 to 5
+  status: draft
+  caveats:
+    - Review records can be revised or duplicated; this draft definition does not deduplicate them.
+

@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Analyst Agent</title>
+  <style>
+    :root { color-scheme: light; --ink:#172b4d; --muted:#63728a; --line:#e3e9f0; --accent:#2367d1; --wash:#f4f7fb; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--wash); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:16px max(24px,calc((100vw - 1120px)/2)); display:flex; align-items:center; justify-content:space-between; gap:20px; }
+    header h1 { font-size:19px; margin:0; letter-spacing:-.02em; }
+    .badge { color:#35614b; background:#e9f6ed; padding:5px 10px; border-radius:99px; font-size:12px; }
+    main { max-width:1120px; margin:32px auto; padding:0 20px; display:grid; grid-template-columns:minmax(0,1fr) 280px; grid-template-areas:"ask aside" "upload aside"; align-items:start; gap:24px; }
+    #askPanel { grid-area:ask; }
+    #uploadPanel { grid-area:upload; }
+    #metricsPanel { grid-area:aside; }
+    .panel { background:#fff; border:1px solid var(--line); border-radius:14px; padding:22px; box-shadow:0 5px 20px #19345b08; }
+    h2 { margin:0 0 16px; font-size:17px; }
+    label { display:block; font-weight:600; font-size:13px; margin:14px 0 6px; }
+    input,textarea { width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:11px 12px; color:var(--ink); background:white; font:inherit; }
+    textarea { min-height:105px; resize:vertical; }
+    input:focus,textarea:focus { outline:2px solid #b9d2fb; border-color:var(--accent); }
+    button { border:0; border-radius:8px; padding:10px 15px; background:var(--accent); color:white; font-weight:650; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:wait; }
+    #authButton { background:#334155; }
+    .muted,.hint { color:var(--muted); font-size:13px; }
+    .hint { margin:7px 0 0; }
+    .row { display:flex; align-items:center; gap:10px; margin-top:14px; }
+    #message { min-height:24px; color:#9b3b32; font-size:13px; }
+    .answer { margin-top:20px; }
+    .answer h3 { font-size:14px; margin:20px 0 8px; }
+    .table-wrap { overflow:auto; max-height:380px; border:1px solid var(--line); border-radius:8px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th,td { padding:9px 11px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+    th { position:sticky; top:0; background:#f5f8fc; }
+    .chart { display:grid; gap:8px; }
+    .bar-row { display:grid; grid-template-columns:minmax(80px,150px) 1fr 100px; gap:10px; align-items:center; font-size:12px; }
+    .bar-name,.bar-value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .bar-track { height:14px; background:#eef2f8; border-radius:8px; overflow:hidden; }
+    .bar-fill { height:100%; background:linear-gradient(90deg,#347ce5,#62a2fa); border-radius:8px; }
+    pre { overflow:auto; background:#101d30; color:#d7e6ff; border-radius:8px; padding:14px; font-size:12px; }
+    details { margin-top:16px; }
+    #history { display:grid; gap:7px; }
+    .history-item { background:white; border:1px solid var(--line); padding:10px; border-radius:8px; cursor:pointer; text-align:left; color:var(--ink); font-weight:500; }
+    .history-item small { display:block; color:var(--muted); margin-top:3px; }
+    .metric { border-top:1px solid var(--line); padding:10px 0; }
+    .metric strong { font-size:13px; }
+    .metric p { margin:4px 0; color:var(--muted); font-size:12px; }
+    #profileMessage { min-height:22px; color:#9b3b32; font-size:13px; }
+    @media (max-width:780px) { main { grid-template-columns:1fr; grid-template-areas:"ask" "upload" "aside"; margin-top:18px; } header { padding:14px 20px; } }
+  </style>
+</head>
+<body>
+  <header><h1>Data Analyst Agent</h1><div class="row" style="margin:0"><span class="badge">Data workspace</span><button id="authButton" type="button" hidden>Sign in</button></div></header>
+  <main>
+    <section class="panel" id="askPanel">
+      <h2>Ask your data</h2>
+      <label for="apiKey">Local API key</label>
+      <input id="apiKey" type="password" autocomplete="off" value="local-demo-key-change-me" aria-describedby="keyHint">
+      <p class="hint" id="keyHint">Stored in this browser tab only. Add your Groq key to <code>.env</code> to enable natural-language analysis.</p>
+      <label for="question">Business question</label>
+      <textarea id="question" placeholder="How did payment value change month by month for delivered orders?"></textarea>
+      <div class="row"><button id="askButton" type="button">Analyze</button><button id="cancelButton" type="button" disabled>Cancel</button><span class="muted">Queries are validated and capped before execution.</span></div>
+      <div id="message" role="status" aria-live="polite"></div>
+      <div id="answer" class="answer"></div>
+    </section>
+    <section class="panel" id="uploadPanel">
+      <h2>Profile a CSV</h2>
+      <label for="csvFile">Choose a CSV file</label>
+      <input id="csvFile" type="file" accept=".csv,text/csv">
+      <p class="hint">Up to 10 MB. Profiling uses at most the first 20,000 rows. CSV data stays local; analysis sends column names and types, plus your question, to Groq.</p>
+      <div class="row"><button id="profileButton" type="button">Profile file</button></div>
+      <div id="profileMessage" role="status" aria-live="polite"></div>
+      <div id="csvProfile"></div>
+      <label for="csvQuestion">Question about this file</label>
+      <textarea id="csvQuestion" placeholder="What is the total amount for each region?"></textarea>
+      <div class="row"><button id="csvAskButton" type="button">Analyze this CSV</button></div>
+      <div id="csvAskMessage" role="status" aria-live="polite"></div>
+      <div id="csvAnswer" class="answer"></div>
+    </section>
+    <aside class="panel" id="metricsPanel">
+      <h2>Recent analyses</h2>
+      <div id="history" class="muted">Loading…</div>
+      <h2 style="margin-top:24px">Metric definitions</h2>
+      <div id="metrics" class="muted">Loading…</div>
+    </aside>
+  </main>
+  <script>
+    const keyInput = document.querySelector('#apiKey');
+    const authButton = document.querySelector('#authButton');
+    let oidc = null;
+    const askButton = document.querySelector('#askButton');
+    const cancelButton = document.querySelector('#cancelButton');
+    const profileButton = document.querySelector('#profileButton');
+    const csvAskButton = document.querySelector('#csvAskButton');
+    const message = document.querySelector('#message');
+    const answer = document.querySelector('#answer');
+    const profileMessage = document.querySelector('#profileMessage');
+    const csvProfile = document.querySelector('#csvProfile');
+    const csvAskMessage = document.querySelector('#csvAskMessage');
+    const csvAnswer = document.querySelector('#csvAnswer');
+    let activeAnalysisId = null;
+    const accessToken = () => oidc?.oidc_enabled ? sessionStorage.getItem('analystAccessToken') : null;
+    const authHeaders = () => accessToken()
+      ? {'Authorization':`Bearer ${accessToken()}`}
+      : {'X-API-Key':keyInput.value};
+    const headers = () => ({'Content-Type':'application/json',...authHeaders()});
+    keyInput.value = sessionStorage.getItem('analystApiKey') || keyInput.value;
+    keyInput.addEventListener('change', () => sessionStorage.setItem('analystApiKey', keyInput.value));
+
+    function base64url(bytes) {
+      return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+        .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    }
+    async function oidcMetadata() {
+      const response = await fetch(`${oidc.issuer.replace(/\/$/,'')}/.well-known/openid-configuration`);
+      if (!response.ok) throw new Error('Could not load identity provider configuration');
+      return response.json();
+    }
+    async function beginSignIn() {
+      try {
+        const metadata = await oidcMetadata();
+        const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+        const challenge = base64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
+        const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
+        sessionStorage.setItem('oidcVerifier',verifier);
+        sessionStorage.setItem('oidcState',state);
+        const url = new URL(metadata.authorization_endpoint);
+        url.search = new URLSearchParams({
+          client_id:oidc.client_id,
+          response_type:'code',
+          redirect_uri:oidc.redirect_uri,
+          scope:'openid profile',
+          resource:oidc.audience,
+          code_challenge:challenge,
+          code_challenge_method:'S256',
+          state,
+        });
+        window.location.assign(url);
+      } catch (error) { message.textContent = error.message; }
+    }
+    async function finishSignIn() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('error')) {
+        const detail = params.get('error_description') || params.get('error');
+        history.replaceState({},'',window.location.pathname);
+        throw new Error(`Sign-in failed: ${detail}`);
+      }
+      const code = params.get('code');
+      if (!code) return;
+      const state = params.get('state');
+      const expectedState = sessionStorage.getItem('oidcState');
+      const verifier = sessionStorage.getItem('oidcVerifier');
+      if (!state || state !== expectedState || !verifier) throw new Error('Sign-in state check failed');
+      const metadata = await oidcMetadata();
+      const body = new URLSearchParams({
+        grant_type:'authorization_code',
+        client_id:oidc.client_id,
+        code,
+        redirect_uri:oidc.redirect_uri,
+        code_verifier:verifier,
+      });
+      const response = await fetch(metadata.token_endpoint, {
+        method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body,
+      });
+      const payload = await response.json();
+      if (!response.ok || !payload.access_token) throw new Error('Sign-in token exchange failed');
+      sessionStorage.setItem('analystAccessToken',payload.access_token);
+      sessionStorage.removeItem('oidcVerifier');
+      sessionStorage.removeItem('oidcState');
+      history.replaceState({},'',window.location.pathname);
+    }
+    async function initializeAuth() {
+      const response = await fetch('/v1/auth/config');
+      oidc = await response.json();
+      if (oidc.oidc_enabled) {
+        document.querySelector('label[for="apiKey"]').hidden = true;
+        keyInput.hidden = true;
+        document.querySelector('#keyHint').hidden = true;
+        authButton.hidden = false;
+        authButton.textContent = accessToken() ? 'Sign out' : 'Sign in';
+        authButton.addEventListener('click', async () => {
+          if (accessToken()) {
+            sessionStorage.removeItem('analystAccessToken');
+            window.location.assign('/');
+          } else {
+            await beginSignIn();
+          }
+        });
+        await finishSignIn();
+        authButton.textContent = accessToken() ? 'Sign out' : 'Sign in';
+      }
+    }
+
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+    function format(value) {
+      if (value === null || value === undefined) return '—';
+      if (typeof value === 'number') return new Intl.NumberFormat().format(value);
+      return String(value);
+    }
+    function renderResult(target, payload) {
+      target.replaceChildren();
+      const response = payload.response || payload;
+      if (response.status === 'needs_clarification') {
+        target.append(el('p', response.clarification || 'Please clarify the question.'));
+        return;
+      }
+      if (!response.result) { target.append(el('p','No result was returned.')); return; }
+      const result = response.result;
+      const analysisId = payload.id;
+      if (analysisId && result.rows.length > 0) {
+        const exportButton = el('button','Download results as CSV');
+        exportButton.type = 'button';
+        exportButton.addEventListener('click', () => downloadAnalysisCsv(analysisId, exportButton));
+        target.append(exportButton);
+      }
+      if (result.rows.length > 0) {
+        const numericKey = result.columns.find((column) => result.rows.some((row) => typeof row[column] === 'number' || /^-?\d+(\.\d+)?$/.test(String(row[column]))));
+        const labelKey = result.columns.find((column) => column !== numericKey);
+        if (numericKey && labelKey && result.rows.length <= 40) {
+          target.append(el('h3','Result chart'));
+          const chart = el('div',undefined,'chart');
+          const values = result.rows.map((row) => Number(row[numericKey]) || 0);
+          const max = Math.max(...values.map(Math.abs), 1);
+          result.rows.forEach((row) => {
+            const line = el('div',undefined,'bar-row');
+            line.append(el('span',format(row[labelKey]),'bar-name'));
+            const track = el('div',undefined,'bar-track');
+            const fill = el('div',undefined,'bar-fill');
+            fill.style.width = `${Math.max(2, Math.abs(Number(row[numericKey]) || 0) / max * 100)}%`;
+            track.append(fill); line.append(track); line.append(el('span',format(row[numericKey]),'bar-value')); chart.append(line);
+          });
+          target.append(chart);
+        }
+      }
+      target.append(el('h3',`Results${result.truncated ? ' (limited to configured row cap)' : ''}`));
+      const wrap = el('div',undefined,'table-wrap');
+      const table = el('table');
+      const head = el('thead'); const headRow = el('tr');
+      result.columns.forEach((column) => headRow.append(el('th',column)));
+      head.append(headRow); table.append(head);
+      const body = el('tbody');
+      result.rows.forEach((row) => {
+        const line = el('tr');
+        result.columns.forEach((column) => line.append(el('td',format(row[column]))));
+        body.append(line);
+      });
+      table.append(body); wrap.append(table); target.append(wrap);
+      if (response.sql) {
+        const details = el('details'); details.append(el('summary','SQL and query evidence'));
+        details.append(el('pre',response.sql));
+        details.append(el('p',`Estimated planner cost ${format(result.estimated_cost)} · ${format(result.duration_ms)} ms · ${result.rows.length} rows`,'muted'));
+        target.append(details);
+      }
+    }
+    async function downloadAnalysisCsv(analysisId, button) {
+      button.disabled = true;
+      try {
+        const response = await fetch(`/v1/analyses/${encodeURIComponent(analysisId)}/export.csv`, {
+          headers:authHeaders(),
+        });
+        if (!response.ok) {
+          const payload = await response.json();
+          throw new Error(payload.detail || 'Could not export this result');
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = el('a'); link.href = url; link.download = 'analysis-results.csv';
+        document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+      } catch (error) { message.textContent = error.message; }
+      finally { button.disabled = false; }
+    }
+    async function loadHistory() {
+      const root = document.querySelector('#history'); root.replaceChildren();
+      try {
+        const response = await fetch('/v1/analyses?limit=30', {headers:headers()});
+        if (!response.ok) throw new Error('Could not load history');
+        const data = await response.json();
+        if (!data.analyses.length) { root.append(el('p','No saved analyses yet.')); return; }
+        for (const record of data.analyses) {
+          const button = el('button',undefined,'history-item');
+          button.append(el('span',record.question));
+          button.append(el('small',`${record.status} · ${new Date(record.created_at).toLocaleString()}`));
+          button.addEventListener('click', async () => {
+            try {
+              const saved = await fetch(`/v1/analyses/${encodeURIComponent(record.id)}`, {headers:headers()});
+              const payload = await saved.json();
+              if (!saved.ok) throw new Error(payload.detail || 'Could not open this analysis');
+              renderResult(answer, {id:payload.id,response:payload.result});
+            } catch (error) { message.textContent = error.message; }
+          });
+          root.append(button);
+        }
+      } catch (error) { root.append(el('p',error.message)); }
+    }
+    async function loadMetrics() {
+      const root = document.querySelector('#metrics'); root.replaceChildren();
+      try {
+        const response = await fetch('/v1/metrics', {headers:headers()});
+        const data = await response.json();
+        data.metrics.forEach((metric) => {
+          const item = el('div',undefined,'metric');
+          item.append(el('strong',metric.label)); item.append(el('p',`${metric.grain} · ${metric.unit}`));
+          if (metric.caveats.length) item.append(el('p',metric.caveats[0]));
+          root.append(item);
+        });
+      } catch (error) { root.append(el('p',error.message)); }
+    }
+    askButton.addEventListener('click', async () => {
+      const question = document.querySelector('#question').value.trim();
+      if (!question) { message.textContent = 'Enter a question first.'; return; }
+      askButton.disabled = true; message.textContent = 'Analyzing…'; answer.replaceChildren();
+      try {
+        const response = await fetch('/v1/analysis-jobs', {method:'POST',headers:headers(),body:JSON.stringify({question})});
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.detail || 'Could not queue analysis');
+        activeAnalysisId = job.id;
+        cancelButton.disabled = false;
+        let record;
+        while (activeAnalysisId === job.id) {
+          await new Promise((resolve) => setTimeout(resolve,1000));
+          const statusResponse = await fetch(`/v1/analyses/${encodeURIComponent(job.id)}`, {headers:headers()});
+          record = await statusResponse.json();
+          if (!statusResponse.ok) throw new Error(record.detail || 'Could not check analysis status');
+          if (['completed','needs_clarification','failed','cancelled'].includes(record.status)) break;
+          message.textContent = `Analysis ${record.status}…`;
+        }
+        if (record?.status === 'cancelled') {
+          message.textContent = 'Analysis cancelled.';
+        } else if (record?.status === 'failed') {
+          throw new Error(`Analysis failed (${record.error || 'unknown error'}).`);
+        } else if (record) {
+          message.textContent = record.status === 'needs_clarification' ? 'Clarification needed.' : `Saved analysis ${job.id.slice(0,8)}.`;
+          renderResult(answer,{id:job.id,response:record.result});
+          await loadHistory();
+        }
+      } catch (error) { message.textContent = error.message; }
+      finally { activeAnalysisId = null; cancelButton.disabled = true; askButton.disabled = false; }
+    });
+    cancelButton.addEventListener('click', async () => {
+      if (!activeAnalysisId) return;
+      cancelButton.disabled = true;
+      try {
+        const response = await fetch(`/v1/analyses/${encodeURIComponent(activeAnalysisId)}/cancel`, {
+          method:'POST',headers:authHeaders(),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'Could not cancel analysis');
+        message.textContent = 'Cancellation requested.';
+      } catch (error) { message.textContent = error.message; cancelButton.disabled = false; }
+    });
+    profileButton.addEventListener('click', async () => {
+      const file = document.querySelector('#csvFile').files[0];
+      csvProfile.replaceChildren();
+      if (!file) { profileMessage.textContent = 'Choose a CSV file first.'; return; }
+      profileButton.disabled = true; profileMessage.textContent = 'Profiling file…';
+      try {
+        const form = new FormData(); form.append('file', file);
+        const response = await fetch('/v1/files/profile', {
+          method:'POST',
+          headers:authHeaders(),
+          body:form,
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'Could not profile this file');
+        profileMessage.textContent = `Profiled ${format(payload.rows_profiled)} rows${payload.sampled ? ' (sampled)' : ''} across ${payload.column_count} columns.`;
+        const wrap = el('div',undefined,'table-wrap');
+        const table = el('table');
+        const head = el('thead'); const headRow = el('tr');
+        ['Column','Type','Missing','Missing %','Distinct'].forEach((label) => headRow.append(el('th',label)));
+        head.append(headRow); table.append(head);
+        const body = el('tbody');
+        payload.columns.forEach((column) => {
+          const row = el('tr');
+          [column.name,column.inferred_type,format(column.missing_count),`${column.missing_percent}%`,format(column.distinct_count)]
+            .forEach((value) => row.append(el('td',String(value))));
+          body.append(row);
+        });
+        table.append(body); wrap.append(table); csvProfile.append(wrap);
+      } catch (error) { profileMessage.textContent = error.message; }
+      finally { profileButton.disabled = false; }
+    });
+    csvAskButton.addEventListener('click', async () => {
+      const file = document.querySelector('#csvFile').files[0];
+      const question = document.querySelector('#csvQuestion').value.trim();
+      csvAnswer.replaceChildren();
+      if (!file) { csvAskMessage.textContent = 'Choose a CSV file first.'; return; }
+      if (!question) { csvAskMessage.textContent = 'Enter a question about the file.'; return; }
+      csvAskButton.disabled = true; csvAskMessage.textContent = 'Analyzing this CSV…';
+      try {
+        const form = new FormData(); form.append('file', file); form.append('question', question);
+        const response = await fetch('/v1/files/ask', {
+          method:'POST',
+          headers:authHeaders(),
+          body:form,
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'CSV analysis failed');
+        csvAskMessage.textContent = payload.status === 'needs_clarification' ? 'Clarification needed.' : 'CSV analysis complete. This upload was not saved.';
+        renderResult(csvAnswer, payload);
+      } catch (error) { csvAskMessage.textContent = error.message; }
+      finally { csvAskButton.disabled = false; }
+    });
+    initializeAuth()
+      .then(() => Promise.all([loadHistory(),loadMetrics()]))
+      .catch((error) => { message.textContent = error.message; });
+  </script>
+</body>
+</html>

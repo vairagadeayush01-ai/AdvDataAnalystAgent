@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.uv-cache/
+*.log
+data/raw/*
+!data/raw/README.md
+data/olist/*.csv
+data/olist/Housing.csv
+data/*.db
+data/app/
+
